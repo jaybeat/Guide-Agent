@@ -41,9 +41,9 @@ def diagnose(video_id: str):
         print(f"\n  汇总: 总 {sum(word_counts)} 字, 平均 {sum(word_counts)//len(word_counts)} 字/章")
         print(f"        最短 {min(word_counts)} 字, 最长 {max(word_counts)} 字")
 
-    # ---------- 2. 代码块统计 ----------
-    print("\n【2】代码块统计")
-    no_code = []
+    # ---------- 2. 内容形态统计(代码块 + 数学块 + inline code) ----------
+    print("\n【2】内容形态统计")
+    no_content_marker = []
     for ch in structure["chapters"]:
         idx = ch["index"]
         md_path = chapter_dir / f"ch{idx:02d}.md"
@@ -51,14 +51,27 @@ def diagnose(video_id: str):
             continue
         text = md_path.read_text(encoding="utf-8")
         code_blocks = len(re.findall(r"```\w*\n", text))
-        if code_blocks == 0:
-            no_code.append((idx, ch["title"]))
-    if no_code:
-        print(f"  这些章节没有代码块(可能正常,也可能丢了):")
-        for idx, title in no_code:
+        math_blocks = len(re.findall(r"\$\$.+?\$\$", text, re.DOTALL))
+        inline_code = len(re.findall(r"`[^`\n]+`", text))
+        inline_math = len(re.findall(r"(?<!\$)\$[^$\n]+\$(?!\$)", text))
+        has_any = code_blocks + math_blocks + inline_code + inline_math
+        if has_any == 0:
+            no_content_marker.append((idx, ch["title"]))
+        else:
+            # 用图标显示内容形态
+            marks = []
+            if code_blocks: marks.append(f"```×{code_blocks}")
+            if math_blocks: marks.append(f"$$×{math_blocks}")
+            if inline_code: marks.append(f"`×{inline_code}")
+            if inline_math: marks.append(f"$×{inline_math}")
+            # 不打印每章,太长;只打印问题章节
+
+    if no_content_marker:
+        print("  ⚠ 这些章节既没有代码也没有数学,可能是纯散文(检查是否合理):")
+        for idx, title in no_content_marker:
             print(f"    ch{idx:02d}: {title}")
     else:
-        print("  所有章节都有代码块")
+        print("  全部章节都有至少一种技术内容标记")
 
     # ---------- 3. 时间戳引用统计 ----------
     print("\n【3】时间戳引用统计 (<sub>[HH:MM:SS]</sub>)")
@@ -107,19 +120,33 @@ def diagnose(video_id: str):
         if cnt_a > 0 and cnt_b > 0:
             print(f"  ⚠ {label}: A={cnt_a}, B={cnt_b} (混用)")
 
-    # ---------- 5. 章节起始句模式 ----------
-    print("\n【5】章节起始句(看是否有模板化问题)")
+# ---------- 5. 章节起始句 + 检测缺标题问题 ----------
+    print("\n【5】章节起始句")
+    missing_heading = []
     for ch in structure["chapters"]:
         idx = ch["index"]
         md_path = chapter_dir / f"ch{idx:02d}.md"
         if not md_path.exists():
             continue
         text = md_path.read_text(encoding="utf-8")
-        # 跳过标题行,取第一段第一句
-        lines = [l.strip() for l in text.split("\n") if l.strip() and not l.startswith("#")]
-        if lines:
-            first_sentence = lines[0][:80]
-            print(f"  ch{idx:02d}: {first_sentence}...")
+        first_line = text.strip().split("\n", 1)[0].strip()
+
+        # 检测:第一行是不是 markdown 标题(以 # 开头)?
+        if not first_line.startswith("#"):
+            # 不是标题,但内容像标题(短、和章节 title 高度重合)
+            if len(first_line) < 80 and ch["title"].lower() in first_line.lower():
+                missing_heading.append((idx, ch["title"]))
+
+        # 取真正的开篇句
+        body_lines = [l.strip() for l in text.split("\n")
+                    if l.strip() and not l.strip().startswith("#")]
+        first_para = body_lines[0][:80] if body_lines else "(empty)"
+        print(f"  ch{idx:02d}: {first_para}...")
+
+    if missing_heading:
+        print("\n  ⚠ 这些章节缺少 ## 标题前缀(标题文字裸奔在正文前):")
+        for idx, title in missing_heading:
+            print(f"    ch{idx:02d}: {title}")
 
 
 if __name__ == "__main__":
